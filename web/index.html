@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Greek NT Finder</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#17284b;background:#edf1f6;font:16px/1.5 system-ui,sans-serif;--ink:#2346a2;--muted:#566783}
+body{margin:0}
+main{max-width:1070px;margin:clamp(28px,8vh,96px) auto;padding:0 24px}
+header,.row,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{display:flex;gap:14px;align-items:center;font:500 clamp(28px,4vw,43px)/1.15 Georgia,serif;letter-spacing:-.035em;margin:0}
+svg{width:1.15em;height:1.15em;flex:none}
+h1 svg{color:var(--ink)}
+p{margin:0}
+.intro{color:var(--muted);margin:14px 0 32px}
+.book{background:white;display:grid;grid-template-columns:56% 44%;box-shadow:0 15px 38px -23px #16335d50,0 2px 3px #18345516;overflow:hidden;border-radius:5px}
+section{position:relative;display:flex;flex-direction:column;min-width:0;padding:26px 32px}
+section+section{box-shadow:inset 16px 0 30px -26px #15294c66;background:#f9faff;padding-right:40px}
+section+section:after{content:"";position:absolute;right:30px;top:0;background:#294eac;width:22px;height:55px;clip-path:polygon(0 0,100% 0,100% 100%,50% 82%,0 100%)}
+.row{min-height:34px}
+h2,label{font:600 15px/1.3 system-ui;margin:0}
+button{font:500 14px/1.5 system-ui;color:var(--ink);border:0;cursor:pointer;background:transparent;padding:6px 9px;border-radius:5px}
+button:hover{background:#e0e7f6}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+textarea{color:inherit;background:transparent;border:0;border-top:1px solid #dde3ee;padding:17px 0;resize:vertical;min-height:230px;flex:auto;width:100%;margin:12px 0;font:clamp(20px,2vw,24px)/1.65 Georgia,"Times New Roman",serif}
+textarea::placeholder{color:#7986a1}
+nav{justify-content:flex-start;flex-wrap:wrap;gap:4px}
+nav,footer,.status,.note,.message{font-size:14px;color:var(--muted)}
+nav span{margin-right:3px}
+#matches{margin:20px 0;font:500 clamp(28px,3.3vw,40px)/1.24 Georgia,serif;color:var(--ink);letter-spacing:-.025em;white-space:pre-line}
+.note{margin:8px 0;white-space:pre-line}
+.status{display:flex;align-items:center;gap:7px}
+.result{flex:1}
+#copy{background:var(--ink);color:white;padding:9px 15px;display:flex;gap:8px;align-items:center}
+#copy:hover{background:#16347f}
+#copy[hidden]{display:none}
+footer{margin-top:23px;flex-wrap:wrap}
+@media(max-width:760px){
+main{padding:0 15px;margin:24px auto}
+.book{grid-template-columns:1fr}
+section{padding:18px 21px}
+section+section{box-shadow:inset 0 14px 26px -26px #15294c88;min-height:200px}
+.intro{font-size:15px;margin:12px 0 20px}
+textarea{min-height:155px;height:180px;margin-bottom:5px}
+nav{gap:1px}
+nav button{padding:5px}
+#matches{margin:10px 0 16px}
+footer{margin:18px 0;gap:6px}
+}
+</style>
+<main>
+<header>
+<h1><svg viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" aria-hidden="true"><path d="M22 11Q15 6 3 7v27q10-1 19 4 9-5 19-4V7q-12-1-19 4v27"/><path d="M8 15q5-.2 10 2m-10 4q5-.2 10 2m-10 4q5-.2 10 2m8-12q5-2.2 10-2m-10 8q5-2.2 10-2m-10 8q5-2.2 10-2"/></svg>Greek NT Finder</h1>
+</header>
+<p class="intro">Paste Greek text to find its New Testament references. Accents, spacing and line breaks are optional.</p>
+<div class="book">
+<section>
+<div class="row"><label for="passage">Greek text</label><button id="clear">Clear</button></div>
+<textarea id="passage" lang="grc" spellcheck="false" placeholder="Paste a few lines of Greek here…" rows="6">Ἐν ἀρχῇ ἦν ὁ λόγος, καὶ ὁ λόγος ἦν πρὸς τὸν θεόν, καὶ θεὸς ἦν ὁ λόγος. Οὗτος ἦν ἐν ἀρχῇ πρὸς τὸν θεόν. Πάντα δι’ αὐτοῦ ἐγένετο, καὶ χωρὶς αὐτοῦ ἐγένετο οὐδὲ ἓν ὃ γέγονεν.</textarea>
+<nav aria-label="Sample passages"><span>Try</span><button id="sample">Accents</button><button id="abbr">Abbreviations</button><button id="two">Two passages</button></nav>
+</section>
+<section>
+<div class="row"><h2>References</h2></div>
+<div class="result" aria-live="polite">
+<div id="matches"></div>
+<p id="message" class="message">Loading the Greek text…</p>
+<p class="note" id="note"></p>
+</div>
+<div class="row"><button id="copy" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="6" width="10" height="12" rx="1.5"/><path d="M4.5 14H3V2h10v1.5"/></svg><span>Copy references</span></button></div>
+</section>
+</div>
+<footer><span>Robinson–Pierpont 2018</span><span class="status"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="8" width="12" height="10" rx="2"/><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2M10 12v3"/></svg>Your text stays in this browser</span></footer>
+</main>
+<script type="module">
+import { createFinder } from "./finder.mjs";
+
+const get = id => document.getElementById(id);
+const input = get("passage");
+const copy = get("copy");
+const example = input.value;
+let finder;
+let timer;
+function search() {
+  if (!finder) return;
+  const result = finder.locate(input.value);
+  get("matches").textContent = result.references.join("\n");
+  copy.hidden = !result.references.length;
+  copy.querySelector("span").textContent = "Copy references";
+  get("message").textContent = result.references.length
+    ? `${result.verses.length} ${result.verses.length === 1 ? "verse" : "verses"} · ${Math.round(result.coverage * 100)}% of input covered`
+    : input.value.trim() ? "No reliable match. Try adding a few more lines." : "Enter some Greek text to begin.";
+  get("note").textContent = [
+    result.fragments.length ? "Short fragments include " + result.fragments.join(", ") + "." : "",
+    result.alternatives.length ? "Also possible — " + result.alternatives.join(", ") : ""
+  ].filter(Boolean).join("\n");
+}
+input.oninput = () => {
+  clearTimeout(timer);
+  timer = setTimeout(search, 120);
+};
+function replace(text) {
+  input.value = text;
+  input.scrollTop = 0;
+  search();
+}
+get("clear").onclick = () => { replace(""); input.focus(); };
+get("sample").onclick = () => replace(example);
+get("abbr").onclick = () => replace("ο λογος ην προς τον θν και θς ην ο λογος\nουτος ην εν αρχη προς τον θν\nπαντα δι αυτου εγαινετο");
+get("two").onclick = () => replace(example + "\n\nΒίβλος γενέσεως Ἰησοῦ χριστοῦ, υἱοῦ Δαυίδ, υἱοῦ Ἀβραάμ.");
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(get("matches").textContent);
+    copy.querySelector("span").textContent = "Copied";
+  } catch {
+    window.getSelection().selectAllChildren(get("matches"));
+    copy.querySelector("span").textContent = "Selected for copying";
+  }
+};
+try {
+  finder = await createFinder();
+  search();
+} catch {
+  get("message").textContent = "Could not load the finder. Check that the WebAssembly file is available and reload.";
+}
+</script>
+</html>
