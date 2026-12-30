@@ -16,9 +16,6 @@ include = ["/build.rs", "/data", "/src", "/tests"]
 indexmap = "2"
 unicode-normalization = "0.1"
 
-[build-dependencies]
-unicode-normalization = "0.1"
-
 [profile.release]
 lto = true
 codegen-units = 1

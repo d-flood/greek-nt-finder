@@ -14,7 +14,9 @@ test("ordered passages, word breaks and abbreviations", () => {
 });
 
 test("stable structured response and no stale matches", () => {
-  assert.deepEqual(locate(matthew), {
+  const { words, ...found } = locate(matthew);
+  assert.equal(words.length, 8);
+  assert.deepEqual(found, {
     references: ["Matthew 1:1"], verses: [[1,1,1]],
     positions: [{ reference: "Matthew 1:1", verse: [1,1,1], start: 0, end: matthew.length - 1 }],
     coverage: 1, fragments: [], alternatives: []
@@ -28,6 +30,19 @@ test("positions slice the input string", () => {
   assert.deepEqual(locate(text).positions.map(p => [p.reference, text.slice(p.start, p.end)]), [
     ["John 1:1", john.slice(0, -1)], ["Matthew 1:1", matthew.slice(0, -1)], ["John 1:1", john.slice(0, -1)]
   ]);
+});
+
+test("words slice the input string", () => {
+  const text = "𝔓 😀 ἐν ἀρχῇ ἦν ὁ λό\nγος καὶ λόγοσ ἦν πρὸς τὸν θ̅ν̅ καὶ θεὸς ἦν ὁ λώγος.";
+  const { words } = locate(text);
+  assert.deepEqual(words[4], {
+    verse: [4,1,1], text: "λόγος", start: text.indexOf("λό\nγος"), end: text.indexOf(" καὶ"), match: "same", uncertain: false
+  });
+  assert.deepEqual(words.map(w => [text.slice(w.start, w.end), w.match]).filter(([, match]) => match !== "same"), [
+    ["", "missing"], ["λώγος", "spelling"]
+  ]);
+  assert.equal(words[6].start, text.indexOf("λόγοσ"));
+  assert.equal(text.slice(words[11].start, words[11].end), "θ̅ν̅");
 });
 
 test("long passages and reuse after memory growth", () => {

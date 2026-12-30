@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{ops::Range, sync::LazyLock};
 use unicode_normalization::UnicodeNormalization;
 
 fn expand(word: &str) -> &str {
@@ -32,6 +32,85 @@ fn expand(word: &str) -> &str {
     }
 }
 
+/// Contractions that count only where the edition has the full word, since some are also words.
+const CONTRACTIONS: [(&str, &str); 46] = [
+    ("θεο", "θ"),
+    ("θεω", "θω"),
+    ("θεε", "θε"),
+    ("κυριο", "κ"),
+    ("κυρι", "κ"),
+    ("ιησου", "ι"),
+    ("ιησο", "ι"),
+    ("χριστο", "χ"),
+    ("χριστ", "χ"),
+    ("πνευματο", "πν"),
+    ("πνευματ", "πν"),
+    ("πνευμ", "πν"),
+    ("πατηρ", "πηρ"),
+    ("πατερ", "περ"),
+    ("πατερ", "πρ"),
+    ("πατρο", "πρ"),
+    ("πατρ", "πρ"),
+    ("μητηρ", "μηρ"),
+    ("μητερ", "μρ"),
+    ("μητρο", "μρ"),
+    ("μητρ", "μρ"),
+    ("υιο", "υ"),
+    ("υι", "υ"),
+    ("ανθρωπο", "αν"),
+    ("ανθρωπ", "αν"),
+    ("ουραν", "ουν"),
+    ("σωτηρο", "σρ"),
+    ("σωτηρ", "σρ"),
+    ("σωτηρ", "σηρ"),
+    ("σταυρο", "στρ"),
+    ("σταυρ", "στρ"),
+    ("δαυιδ", "δαδ"),
+    ("δαυιδ", "δαυδ"),
+    ("δαυιδ", "δδ"),
+    ("ισραηλ", "ιηλ"),
+    ("ισραηλ", "ισλ"),
+    ("ιερουσαλημ", "ιλημ"),
+    ("ιερουσαλημ", "ιελημ"),
+    ("ιερουσαλημ", "ιηλμ"),
+    ("ιερουσαλημ", "ιλμ"),
+    ("ιερουσαλημ", "ιημ"),
+    ("ιωανν", "ιω"),
+    ("ιωαννησ", "ιω"),
+    ("ιωαννην", "ιω"),
+    ("ιωαννου", "ιω"),
+    ("ιωαννη", "ιω"),
+];
+
+/// Contracted spellings of a normalized word.
+pub fn contractions(word: &[u8]) -> Vec<Vec<u8>> {
+    static LETTERS: LazyLock<Vec<[Vec<u8>; 2]>> = LazyLock::new(|| {
+        CONTRACTIONS
+            .iter()
+            .map(|(stem, short)| [stem, short].map(|s| letters(s, false).0))
+            .collect()
+    });
+    LETTERS
+        .iter()
+        .filter_map(|[stem, short]| {
+            let at = word.windows(stem.len()).position(|w| w == stem)?;
+            Some([&word[..at], short, &word[at + stem.len()..]].concat())
+        })
+        .filter(|short| short.len() > 1)
+        .collect()
+}
+
+pub const fn code(letter: char) -> u8 {
+    (letter as u32 - 'α' as u32 + 1) as u8
+}
+
+pub fn spell(letters: &[u8]) -> String {
+    letters
+        .iter()
+        .filter_map(|&n| char::from_u32('α' as u32 + n as u32 - 1))
+        .collect()
+}
+
 /// Normalized letters, each with the byte range of its source in `text`.
 pub fn letters(text: &str, abbreviations: bool) -> (Vec<u8>, Vec<Range<usize>>) {
     let mut result = Vec::new();
@@ -59,7 +138,7 @@ pub fn letters(text: &str, abbreviations: bool) -> (Vec<u8>, Vec<Range<usize>>) 
             'α'..='ω' => word.push(ch),
             _ if !word.is_empty() => {
                 let full = if abbreviations { expand(&word) } else { &word };
-                result.extend(full.chars().map(|c| (c as u32 - 'α' as u32 + 1) as u8));
+                result.extend(full.chars().map(code));
                 if full == word {
                     sources.append(&mut spans);
                 } else {

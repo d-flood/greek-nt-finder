@@ -8,13 +8,16 @@
 
 mod alignment;
 mod greek;
+mod words;
 
 use alignment::{distance, equal_letters, extend};
 use indexmap::IndexMap;
 use std::collections::HashSet;
+pub use words::{Match, Word};
 
-const TEXT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/text.bin"));
-const REFS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/refs.bin"));
+const SPELLINGS: &str = include_str!(concat!(env!("OUT_DIR"), "/spellings.txt"));
+const WORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/words.bin"));
+const VERSES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/verses.bin"));
 const NAMES: [&str; 27] = [
     "Matthew",
     "Mark",
@@ -56,7 +59,7 @@ struct Hit {
 }
 
 impl Hit {
-    fn gap(&self, q: &[u8], i: usize, j: usize) -> Option<isize> {
+    fn gap(&self, q: &[u8], text: &[u8], i: usize, j: usize) -> Option<isize> {
         let x = i as isize - self.end as isize;
         let y = j as isize - self.right as isize;
         if x > 64 || x.min(y) <= -(SEED as isize) || (x.min(y) < 0 && x != y) {
@@ -67,26 +70,26 @@ impl Hit {
             return None;
         }
         if gap > 24
-            && distance(&q[self.end..i], &TEXT[self.right..j]) * 100 > x.max(y) as usize * 65
+            && distance(&q[self.end..i], &text[self.right..j]) * 100 > x.max(y) as usize * 65
         {
             return None;
         }
         Some(gap)
     }
 
-    fn refine(mut self, q: &[u8]) -> Option<Self> {
+    fn refine(mut self, q: &[u8], text: &[u8]) -> Option<Self> {
         let rev = |s: &[u8]| s.iter().rev().take(48).copied().collect::<Vec<_>>();
-        let (a, b) = extend(&rev(&q[..self.begin]), &rev(&TEXT[..self.left]));
+        let (a, b) = extend(&rev(&q[..self.begin]), &rev(&text[..self.left]));
         self.begin -= a;
         self.left -= b;
         let (a, b) = extend(
             &q[self.end..(self.end + 48).min(q.len())],
-            &TEXT[self.right..(self.right + 48).min(TEXT.len())],
+            &text[self.right..(self.right + 48).min(text.len())],
         );
         self.end += a;
         self.right += b;
         let span = (self.end - self.begin).max(self.right - self.left);
-        let errors = distance(&q[self.begin..self.end], &TEXT[self.left..self.right]);
+        let errors = distance(&q[self.begin..self.end], &text[self.left..self.right]);
         self.score = span.saturating_sub(2 * errors);
         (self.score >= 26 && errors * 100 <= span * 27).then_some(self)
     }
@@ -144,6 +147,8 @@ pub struct Matches {
     pub verses: Vec<Verse>,
     /// Location of each verse in reading order, with one entry per quotation.
     pub positions: Vec<Position>,
+    /// The edition's words in reading order, listed once per quotation.
+    pub words: Vec<Word>,
     /// Close competing matches or short isolated passages to review.
     pub alternatives: Vec<String>,
     /// Reported verses supported by fewer than eight matching letters.
@@ -152,9 +157,18 @@ pub struct Matches {
     pub coverage: f64,
 }
 
+/// A word of the edition and its place among the letters.
+struct Token {
+    start: usize,
+    end: usize,
+    text: &'static str,
+}
+
 /// Searchable index of the bundled edition. Build it once with
 /// [`Locator::default`] and reuse it.
 pub struct Locator {
+    text: Vec<u8>,
+    words: Vec<Token>,
     seeds: Vec<u64>,
     starts: Vec<usize>,
     refs: Vec<Verse>,
@@ -167,23 +181,46 @@ fn key(word: &[u8]) -> u64 {
 
 impl Default for Locator {
     fn default() -> Self {
-        let mut seeds: Vec<_> = TEXT
+        let spellings: Vec<_> = SPELLINGS
+            .lines()
+            .map(|word| (word, greek::letters(word, false).0))
+            .collect();
+        let mut ids = WORDS
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|id| u16::from_le_bytes(*id) as usize);
+        let mut text = Vec::new();
+        let mut words = Vec::with_capacity(WORDS.len() / 2);
+        let mut starts = Vec::new();
+        let mut refs: Vec<Verse> = Vec::new();
+        for &[count, book, chapter, verse] in VERSES.as_chunks::<4>().0 {
+            if refs.last().is_some_and(|last| last[0] != book) {
+                text.extend([0; 100]);
+            }
+            starts.push(text.len());
+            refs.push([book, chapter, verse]);
+            for id in ids.by_ref().take(count as usize) {
+                let (spelling, letters) = &spellings[id];
+                let start = text.len();
+                text.extend(letters);
+                words.push(Token {
+                    start,
+                    end: text.len(),
+                    text: spelling,
+                });
+            }
+        }
+        let mut seeds: Vec<_> = text
             .windows(SEED)
             .enumerate()
             .step_by(3)
             .map(|(pos, w)| key(w) | pos as u64)
             .collect();
         seeds.sort_unstable();
-        let (starts, refs) = REFS
-            .chunks_exact(7)
-            .map(|v| {
-                (
-                    u32::from_le_bytes(v[..4].try_into().unwrap()) as usize,
-                    [v[4], v[5], v[6]],
-                )
-            })
-            .unzip();
         Self {
+            text,
+            words,
             seeds,
             starts,
             refs,
@@ -218,7 +255,7 @@ impl Locator {
                             if i - m.begin >= 2048 {
                                 continue;
                             }
-                            if let Some(gap) = m.gap(q, i, j)
+                            if let Some(gap) = m.gap(q, &self.text, i, j)
                                 && gap < cost
                             {
                                 best = Some((b, n));
@@ -247,7 +284,7 @@ impl Locator {
             .into_values()
             .flatten()
             .filter(|m| m.end - m.begin >= 21)
-            .filter_map(|m| m.refine(q))
+            .filter_map(|m| m.refine(q, &self.text))
             .collect()
     }
 
@@ -256,8 +293,8 @@ impl Locator {
         let mut spans: Vec<Span> = Vec::new();
         let mut seen = HashSet::new();
         for m in matches {
-            let mut verse = self.starts.partition_point(|&start| start <= m.left) - 1;
-            for (x, y) in equal_letters(&q[m.begin..m.end], &TEXT[m.left..m.right]) {
+            let mut verse = self.verse_at(m.left);
+            for (x, y) in equal_letters(&q[m.begin..m.end], &self.text[m.left..m.right]) {
                 let (at, pos) = (m.begin + x, m.left + y);
                 while verse + 1 < self.starts.len() && self.starts[verse + 1] <= pos {
                     verse += 1;
@@ -286,6 +323,10 @@ impl Locator {
         }
         spans.sort_by_key(|s| s.start);
         (counts, spans)
+    }
+
+    fn verse_at(&self, pos: usize) -> usize {
+        self.starts.partition_point(|&start| start <= pos) - 1
     }
 
     fn label(&self, id: usize) -> String {
@@ -377,6 +418,13 @@ impl Locator {
                     end: sources[s.end - 1].end,
                 })
                 .collect(),
+            words: self.align_words(
+                text,
+                ordered.iter().map(|m| {
+                    let bytes = sources[m.begin].start..sources[m.end - 1].end;
+                    (bytes, m.left..m.right)
+                }),
+            ),
             fragments: self.ranges(fragments),
             alternatives: self.ranges(alternatives),
             coverage: (coverage * 1000.).round_ties_even() / 1000.,

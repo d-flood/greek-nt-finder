@@ -18,6 +18,8 @@ To try it in a browser, run `node wasm/standalone.mjs` and open `dist/greek-nt-f
 
 Create the finder once and reuse it across documents.
 
+`words` pairs each word of the edition with the input and marks it as the same, a spelling difference, a different word or missing. A word split across lines has a range that contains the line break. Words found only in the input have no entry.
+
 In **Rust**, the matcher lives in [src/lib.rs](src/lib.rs). Positions are byte offsets.
 
 ```rust

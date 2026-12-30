@@ -1,4 +1,4 @@
-use greek_nt_finder::Locator;
+use greek_nt_finder::{Locator, Match};
 use serde_json::json;
 use std::cell::RefCell;
 
@@ -47,11 +47,31 @@ pub extern "C" fn locate() -> usize {
                 })
             })
             .collect();
+        let words: Vec<_> = found
+            .words
+            .iter()
+            .map(|w| {
+                json!({
+                    "verse": w.verse,
+                    "text": w.text,
+                    "start": utf16(w.start),
+                    "end": utf16(w.end),
+                    "match": match w.matched {
+                        Match::Same => "same",
+                        Match::Spelling => "spelling",
+                        Match::Different => "different",
+                        Match::Missing => "missing",
+                    },
+                    "uncertain": w.uncertain,
+                })
+            })
+            .collect();
         buf.clear();
         let result = json!({
             "references": found.references,
             "verses": found.verses,
             "positions": positions,
+            "words": words,
             "alternatives": found.alternatives,
             "fragments": found.fragments,
             "coverage": found.coverage,
