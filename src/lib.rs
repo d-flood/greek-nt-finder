@@ -116,6 +116,25 @@ impl Hit {
 /// Book, chapter and verse, with books numbered from Matthew = 1 to Revelation = 27.
 pub type Verse = [u8; 3];
 
+/// Where the input quotes a verse, from its first to its last matching letter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Position {
+    /// Single verse, such as `John 1:1`.
+    pub reference: String,
+    pub verse: Verse,
+    /// Byte offset of the first matching letter.
+    pub start: usize,
+    /// Byte offset just past the last matching letter.
+    pub end: usize,
+}
+
+struct Span {
+    verse: usize,
+    start: usize,
+    end: usize,
+    last: usize,
+}
+
 /// Passages found by [`Locator::locate`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matches {
@@ -123,6 +142,8 @@ pub struct Matches {
     pub references: Vec<String>,
     /// Distinct verses in reading order.
     pub verses: Vec<Verse>,
+    /// Location of each verse in reading order, with one entry per quotation.
+    pub positions: Vec<Position>,
     /// Close competing matches or short isolated passages to review.
     pub alternatives: Vec<String>,
     /// Reported verses supported by fewer than eight matching letters.
@@ -230,30 +251,53 @@ impl Locator {
             .collect()
     }
 
-    fn evidence(&self, q: &[u8], matches: &[Hit]) -> IndexMap<usize, usize> {
+    fn evidence(&self, q: &[u8], matches: &[Hit]) -> (IndexMap<usize, usize>, Vec<Span>) {
         let mut counts = IndexMap::new();
+        let mut spans: Vec<Span> = Vec::new();
         let mut seen = HashSet::new();
         for m in matches {
             let mut verse = self.starts.partition_point(|&start| start <= m.left) - 1;
-            for offset in equal_letters(&q[m.begin..m.end], &TEXT[m.left..m.right]) {
-                let pos = m.left + offset;
-                if !seen.insert(pos) {
-                    continue;
-                }
+            for (x, y) in equal_letters(&q[m.begin..m.end], &TEXT[m.left..m.right]) {
+                let (at, pos) = (m.begin + x, m.left + y);
                 while verse + 1 < self.starts.len() && self.starts[verse + 1] <= pos {
                     verse += 1;
                 }
-                *counts.entry(verse).or_default() += 1;
+                // Long passages split into overlapping hits, sometimes inside a verse.
+                let open = spans
+                    .iter_mut()
+                    .rev()
+                    .find(|s| s.verse == verse && (at < s.end || at < s.end + 64 && pos > s.last));
+                if let Some(span) = open {
+                    span.start = span.start.min(at);
+                    span.end = span.end.max(at + 1);
+                    span.last = span.last.max(pos);
+                } else {
+                    spans.push(Span {
+                        verse,
+                        start: at,
+                        end: at + 1,
+                        last: pos,
+                    });
+                }
+                if seen.insert(pos) {
+                    *counts.entry(verse).or_default() += 1;
+                }
             }
         }
-        counts
+        spans.sort_by_key(|s| s.start);
+        (counts, spans)
+    }
+
+    fn label(&self, id: usize) -> String {
+        let [book, chapter, verse] = self.refs[id];
+        format!("{} {chapter}:{verse}", NAMES[book as usize - 1])
     }
 
     fn ranges(&self, ids: impl Iterator<Item = usize>) -> Vec<String> {
         let mut results = Vec::new();
         let mut ids = ids.peekable();
         while let Some(start) = ids.next() {
-            let [book, chapter, verse] = self.refs[start];
+            let [book, chapter, _] = self.refs[start];
             let mut end = start;
             while let Some(&next) = ids.peek() {
                 let [_, c, v] = self.refs[end];
@@ -265,7 +309,7 @@ impl Locator {
                 end = next;
                 ids.next();
             }
-            let mut label = format!("{} {chapter}:{verse}", NAMES[book as usize - 1]);
+            let mut label = self.label(start);
             if end != start {
                 let [_, c, v] = self.refs[end];
                 if c == chapter {
@@ -281,7 +325,7 @@ impl Locator {
 
     /// Find the passages in one document.
     pub fn locate(&self, text: &str) -> Matches {
-        let q = greek::letters(text, true);
+        let (q, sources) = greek::letters(text, true);
         let hits = self.candidates(&q);
         let mut ranked: Vec<_> = hits
             .iter()
@@ -311,8 +355,8 @@ impl Locator {
         }
         let mut ordered: Vec<_> = chosen.into_iter().map(|(_, m)| m).collect();
         ordered.sort_by_key(|m| m.begin);
-        let counts = self.evidence(&q, &ordered);
-        let rivals = self.evidence(&q, &alternatives);
+        let (counts, spans) = self.evidence(&q, &ordered);
+        let (rivals, _) = self.evidence(&q, &alternatives);
         let covered = ordered.iter().map(|m| m.end - m.begin).sum::<usize>()
             - ordered
                 .windows(2)
@@ -324,6 +368,15 @@ impl Locator {
         Matches {
             references: self.ranges(counts.keys().copied()),
             verses: counts.keys().map(|&i| self.refs[i]).collect(),
+            positions: spans
+                .iter()
+                .map(|s| Position {
+                    reference: self.label(s.verse),
+                    verse: self.refs[s.verse],
+                    start: sources[s.start].start,
+                    end: sources[s.end - 1].end,
+                })
+                .collect(),
             fragments: self.ranges(fragments),
             alternatives: self.ranges(alternatives),
             coverage: (coverage * 1000.).round_ties_even() / 1000.,
@@ -389,6 +442,63 @@ mod tests {
         let found = LOCATOR.locate(&format!("θεόν. {THIRD}"));
         assert_eq!(found.references, ["John 1:2–3"]);
         assert_eq!(found.fragments, ["John 1:2"]);
+    }
+
+    fn quotations(text: &str) -> Vec<(String, &str)> {
+        let positions = LOCATOR.locate(text).positions;
+        positions
+            .into_iter()
+            .map(|p| (p.reference, &text[p.start..p.end]))
+            .collect()
+    }
+
+    #[test]
+    fn positions_slice_the_input() {
+        let first = FIRST.trim_end_matches('.');
+        let third = THIRD.trim_end_matches('.');
+        let notes = "σχόλια ".repeat(30);
+        assert_eq!(
+            quotations(&format!("[1] {FIRST} {notes}{THIRD} {notes}{FIRST}")),
+            [
+                ("John 1:1", first),
+                ("John 1:3", third),
+                ("John 1:1", first)
+            ]
+            .map(|(label, quote)| (label.to_string(), quote))
+        );
+        assert_eq!(
+            quotations("ο λογος ην προς τον θν και θς ην ο λογος. ουτος ην εν αρχη προς τον θ̅ν̅."),
+            [
+                ("John 1:1", "ο λογος ην προς τον θν και θς ην ο λογος"),
+                ("John 1:2", "ουτος ην εν αρχη προς τον θ̅ν̅"),
+            ]
+            .map(|(label, quote)| (label.to_string(), quote))
+        );
+    }
+
+    #[test]
+    fn positions_cover_whole_books() {
+        for csv in [
+            include_str!("../data/MAR.csv"),
+            include_str!("../data/JOH.csv"),
+            include_str!("../data/REV.csv"),
+        ] {
+            let verses: Vec<_> = csv
+                .lines()
+                .skip(1)
+                .map(|row| row.splitn(3, ',').nth(2).unwrap())
+                .collect();
+            let text = verses.join("\n");
+            let found = quotations(&text);
+            assert_eq!(found.len(), verses.len());
+            for ((label, quote), verse) in found.iter().zip(verses) {
+                assert_eq!(
+                    greek::letters(quote, false).0,
+                    greek::letters(verse, false).0,
+                    "{label}"
+                );
+            }
+        }
     }
 
     #[test]

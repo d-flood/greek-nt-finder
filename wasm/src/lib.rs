@@ -25,10 +25,33 @@ pub extern "C" fn locate() -> usize {
     BUFFER.with_borrow_mut(|buf| {
         let text = std::str::from_utf8(buf).unwrap();
         let found = INDEX.with(|finder| finder.locate(text));
+        let (mut byte, mut unit) = (0, 0);
+        let mut utf16 = |offset: usize| {
+            if offset >= byte {
+                unit += text[byte..offset].encode_utf16().count();
+            } else {
+                unit -= text[offset..byte].encode_utf16().count();
+            }
+            byte = offset;
+            unit
+        };
+        let positions: Vec<_> = found
+            .positions
+            .iter()
+            .map(|p| {
+                json!({
+                    "reference": p.reference,
+                    "verse": p.verse,
+                    "start": utf16(p.start),
+                    "end": utf16(p.end),
+                })
+            })
+            .collect();
         buf.clear();
         let result = json!({
             "references": found.references,
             "verses": found.verses,
+            "positions": positions,
             "alternatives": found.alternatives,
             "fragments": found.fragments,
             "coverage": found.coverage,

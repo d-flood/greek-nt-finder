@@ -15,10 +15,19 @@ test("ordered passages, word breaks and abbreviations", () => {
 
 test("stable structured response and no stale matches", () => {
   assert.deepEqual(locate(matthew), {
-    references: ["Matthew 1:1"], verses: [[1,1,1]], coverage: 1, fragments: [], alternatives: []
+    references: ["Matthew 1:1"], verses: [[1,1,1]],
+    positions: [{ reference: "Matthew 1:1", verse: [1,1,1], start: 0, end: matthew.length - 1 }],
+    coverage: 1, fragments: [], alternatives: []
   });
   for (const input of ["", "και ειπεν", "no Greek here"]) assert.equal(findReferences(input), "");
   assert.throws(() => locate(null), TypeError);
+});
+
+test("positions slice the input string", () => {
+  const text = `𝔓 ${john}\n\n${matthew} 😀 ${john}`;
+  assert.deepEqual(locate(text).positions.map(p => [p.reference, text.slice(p.start, p.end)]), [
+    ["John 1:1", john.slice(0, -1)], ["Matthew 1:1", matthew.slice(0, -1)], ["John 1:1", john.slice(0, -1)]
+  ]);
 });
 
 test("long passages and reuse after memory growth", () => {

@@ -38,10 +38,31 @@ fn reads_file() {
 }
 
 #[test]
+fn prints_positions() {
+    let input = format!("{JOHN}\n{MATTHEW}");
+    let john = JOHN.len() - 1;
+    let (start, end) = (JOHN.len() + 1, input.len() - 1);
+    for args in [
+        &["--positions"][..],
+        &["--positions", "-"],
+        &["-", "--positions"],
+    ] {
+        let result = run(args, input.as_bytes());
+        assert!(result.status.success());
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap(),
+            format!("John 1:1\t0\t{john}\nMatthew 1:1\t{start}\t{end}\n")
+        );
+    }
+}
+
+#[test]
 fn no_match_succeeds_silently() {
-    let result = run(&[], "και ειπεν".as_bytes());
-    assert!(result.status.success());
-    assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    for args in [&[][..], &["--positions"]] {
+        let result = run(args, "και ειπεν".as_bytes());
+        assert!(result.status.success());
+        assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    }
 }
 
 #[test]

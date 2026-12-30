@@ -19,6 +19,12 @@ Use `greek-nt-finder page.txt` for a UTF-8 file. Omit the filename or pass `-` t
 
 Each input is one document. Line breaks can fall anywhere. Standard output contains one reference range per line, in reading order. The finder reports each verse once, keeps gaps separate and groups consecutive verses. No match produces empty output with exit status 0. Input errors go to standard error and return a nonzero status.
 
+Add `--positions` to print one verse per line with the start and end byte offsets of its text in the input, separated by tabs. A verse quoted twice is listed twice.
+
+```text
+John 1:1	0	134
+```
+
 ## Rust
 
 ```toml
@@ -38,9 +44,12 @@ assert_eq!(found.references, ["Matthew 1:1"]);
 | --- | --- |
 | `references` | List of formatted reference ranges |
 | `verses` | Distinct [book, chapter, verse] entries, numbered from Matthew = 1 to Revelation = 27 |
+| `positions` | `reference`, `verse`, `start` and `end` of each quoted verse. A verse quoted twice has two entries |
 | `alternatives` | Close competing matches or short isolated passages to review |
 | `fragments` | Reported verses supported by fewer than eight matching letters |
 | `coverage` | Fraction of normalized input inside matched spans, independent of match accuracy |
+
+Positions run from the first to the last letter that matches the edition, so a variant at the edge of a verse can fall outside. In Rust they are byte offsets, so `&text[p.start..p.end]` is the quoted text.
 
 ## WebAssembly
 
@@ -53,9 +62,12 @@ const { findReferences, locate } = await createFinder();
 const text = "Ἐν ἀρχῇ ἦν ὁ λόγος, καὶ ὁ λόγος ἦν πρὸς τὸν θεόν, καὶ θεὸς ἦν ὁ λόγος.";
 console.log(findReferences(text)); // John 1:1
 console.log(locate(text).verses);  // [[4, 1, 1]]
+
+const [{ start, end }] = locate(text).positions;
+console.log(text.slice(start, end)); // the text of John 1:1
 ```
 
-`findReferences` returns newline-separated ranges or an empty string. `locate` returns the fields above. Both are synchronous, so use a Web Worker for large batches.
+`findReferences` returns newline-separated ranges or an empty string. `locate` returns the fields above, with positions as JavaScript string indices. Both are synchronous, so use a Web Worker for large batches.
 
 Call `createFinder()` once per page or worker, in the browser rather than during prerendering (`onMount` in Svelte). It also accepts a URL, ArrayBuffer or Uint8Array for the Wasm binary. The binary is about 390 kB gzipped.
 

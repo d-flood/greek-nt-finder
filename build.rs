@@ -21,7 +21,7 @@ fn main() {
             let verse: u8 = fields.next().unwrap().parse().unwrap();
             refs.extend((text.len() as u32).to_le_bytes());
             refs.extend([i as u8 + 1, chapter, verse]);
-            text.extend(greek::letters(fields.next().unwrap(), false));
+            text.extend(greek::letters(fields.next().unwrap(), false).0);
         }
     }
     assert!(text.len() < 1 << 24);

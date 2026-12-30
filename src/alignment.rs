@@ -84,7 +84,8 @@ pub fn distance(q: &[u8], r: &[u8]) -> usize {
     matrix(q, r, None)
 }
 
-pub fn equal_letters(query: &[u8], reference: &[u8]) -> Vec<usize> {
+/// Offsets of aligned equal letters in the query and the reference.
+pub fn equal_letters(query: &[u8], reference: &[u8]) -> Vec<(usize, usize)> {
     let (start, q, r) = trim(query, reference);
     let width = q.len().div_ceil(64);
     let mut trace = Vec::with_capacity(width * r.len());
@@ -101,15 +102,16 @@ pub fn equal_letters(query: &[u8], reference: &[u8]) -> Vec<usize> {
             if y == 0 || trace[idx - width].down & bit == 0 {
                 x -= 1;
                 if q[x] == r[y] {
-                    found.push(start + y);
+                    found.push((start + x, start + y));
                 }
             }
         }
     }
     found.reverse();
     (0..start)
+        .map(|i| (i, i))
         .chain(found)
-        .chain(start + r.len()..reference.len())
+        .chain((start + q.len()..query.len()).zip(start + r.len()..reference.len()))
         .collect()
 }
 
