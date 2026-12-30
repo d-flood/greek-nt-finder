@@ -52,3 +52,17 @@ pub fn letters(text: &str, abbreviations: bool) -> Vec<u8> {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_search_forms() {
+        assert_eq!(
+            letters("Ἰησοῦς ϗ Χρι\nστὸϲ", false),
+            letters("ιησουσκαιχριστοσ", false)
+        );
+        assert_eq!(letters("ι̅υ χυ", true), letters("ιησουχριστου", false));
+    }
+}

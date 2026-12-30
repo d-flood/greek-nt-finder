@@ -1,0 +1,26 @@
+[workspace]
+members = ["wasm"]
+
+[package]
+name = "greek-nt-finder"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+description = "Find New Testament references in Greek text"
+readme = "README.md"
+keywords = ["greek", "bible", "new-testament", "search"]
+categories = ["text-processing", "command-line-utilities"]
+include = ["/build.rs", "/data", "/src", "/tests"]
+
+[dependencies]
+indexmap = "2"
+unicode-normalization = "0.1"
+
+[build-dependencies]
+unicode-normalization = "0.1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

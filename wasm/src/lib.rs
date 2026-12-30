@@ -1,333 +1,44 @@
-mod alignment;
-mod greek;
-#[cfg(target_arch = "wasm32")]
-mod web;
+use greek_nt_finder::Locator;
+use serde_json::json;
+use std::cell::RefCell;
 
-use alignment::{distance, equal_letters, extend};
-use indexmap::IndexMap;
-use serde_json::{Value, json};
-use std::collections::HashSet;
-
-const TEXT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/text.bin"));
-const REFS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/refs.bin"));
-const NAMES: [&str; 27] = [
-    "Matthew",
-    "Mark",
-    "Luke",
-    "John",
-    "Acts",
-    "Romans",
-    "1 Corinthians",
-    "2 Corinthians",
-    "Galatians",
-    "Ephesians",
-    "Philippians",
-    "Colossians",
-    "1 Thessalonians",
-    "2 Thessalonians",
-    "1 Timothy",
-    "2 Timothy",
-    "Titus",
-    "Philemon",
-    "Hebrews",
-    "James",
-    "1 Peter",
-    "2 Peter",
-    "1 John",
-    "2 John",
-    "3 John",
-    "Jude",
-    "Revelation",
-];
-const SEED: usize = 8;
-
-#[derive(Clone, Copy)]
-struct Hit {
-    begin: usize,
-    end: usize,
-    left: usize,
-    right: usize,
-    score: usize,
+thread_local! {
+    static INDEX: Locator = Locator::default();
+    static BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-impl Hit {
-    fn gap(&self, q: &[u8], i: usize, j: usize) -> Option<isize> {
-        let x = i as isize - self.end as isize;
-        let y = j as isize - self.right as isize;
-        if x > 64 || x.min(y) <= -(SEED as isize) || (x.min(y) < 0 && x != y) {
-            return None;
-        }
-        let gap = x.max(y) + 3 * (x - y).abs();
-        if gap > 64 {
-            return None;
-        }
-        if gap > 24
-            && distance(&q[self.end..i], &TEXT[self.right..j]) * 100 > x.max(y) as usize * 65
-        {
-            return None;
-        }
-        Some(gap)
-    }
-
-    fn refine(mut self, q: &[u8]) -> Option<Self> {
-        let rev = |s: &[u8]| s.iter().rev().take(48).copied().collect::<Vec<_>>();
-        let (a, b) = extend(&rev(&q[..self.begin]), &rev(&TEXT[..self.left]));
-        self.begin -= a;
-        self.left -= b;
-        let (a, b) = extend(
-            &q[self.end..(self.end + 48).min(q.len())],
-            &TEXT[self.right..(self.right + 48).min(TEXT.len())],
-        );
-        self.end += a;
-        self.right += b;
-        let span = (self.end - self.begin).max(self.right - self.left);
-        let errors = distance(&q[self.begin..self.end], &TEXT[self.left..self.right]);
-        self.score = span.saturating_sub(2 * errors);
-        (self.score >= 26 && errors * 100 <= span * 27).then_some(self)
-    }
-
-    fn overlap(&self, p: &Self) -> usize {
-        self.end.min(p.end).saturating_sub(self.begin.max(p.begin))
-    }
-
-    fn conflicts(&self, p: &Self) -> bool {
-        let overlap = self.overlap(p);
-        if overlap <= 8 {
-            return false;
-        }
-        let (a, b) = if self.begin <= p.begin {
-            (self, p)
-        } else {
-            (p, self)
-        };
-        b.begin < a.begin + 8 || b.end < a.end + 8 || a.right.abs_diff(b.left + overlap) > 100
-    }
-
-    fn continues(&self, p: &Self) -> bool {
-        self.end <= p.begin && self.right.abs_diff(p.left) < 24
-    }
+#[unsafe(no_mangle)]
+pub extern "C" fn init() {
+    INDEX.with(|_| ());
 }
 
-type Verse = [u8; 3];
-
-pub struct Locator {
-    seeds: Vec<u64>,
-    starts: Vec<usize>,
-    refs: Vec<Verse>,
+#[unsafe(no_mangle)]
+pub extern "C" fn input(len: usize) -> *mut u8 {
+    BUFFER.with_borrow_mut(|buf| {
+        buf.resize(len, 0);
+        buf.as_mut_ptr()
+    })
 }
 
-// Pack eight five-bit letters and a 24-bit text offset in one sorted entry.
-fn key(word: &[u8]) -> u64 {
-    word.iter().fold(0u64, |k, &letter| k << 5 | letter as u64) << 24
+#[unsafe(no_mangle)]
+pub extern "C" fn locate() -> usize {
+    BUFFER.with_borrow_mut(|buf| {
+        let text = std::str::from_utf8(buf).unwrap();
+        let found = INDEX.with(|finder| finder.locate(text));
+        buf.clear();
+        let result = json!({
+            "references": found.references,
+            "verses": found.verses,
+            "alternatives": found.alternatives,
+            "fragments": found.fragments,
+            "coverage": found.coverage,
+        });
+        serde_json::to_writer(&mut *buf, &result).unwrap();
+        buf.len()
+    })
 }
 
-impl Default for Locator {
-    fn default() -> Self {
-        let mut seeds: Vec<_> = TEXT
-            .windows(SEED)
-            .enumerate()
-            .step_by(3)
-            .map(|(pos, w)| key(w) | pos as u64)
-            .collect();
-        seeds.sort_unstable();
-        let (starts, refs) = REFS
-            .chunks_exact(7)
-            .map(|v| {
-                (
-                    u32::from_le_bytes(v[..4].try_into().unwrap()) as usize,
-                    [v[4], v[5], v[6]],
-                )
-            })
-            .unzip();
-        Self {
-            seeds,
-            starts,
-            refs,
-        }
-    }
-}
-
-impl Locator {
-    fn candidates(&self, q: &[u8]) -> Vec<Hit> {
-        let mut active: IndexMap<isize, Vec<Hit>> = IndexMap::new();
-        for (i, w) in q.windows(SEED).enumerate() {
-            let k = key(w);
-            let lo = self.seeds.partition_point(|&s| s < k);
-            let count = self.seeds[lo..]
-                .iter()
-                .take(17)
-                .take_while(|&&s| s < k + (1 << 24))
-                .count();
-            if count > 16 {
-                continue;
-            }
-            for entry in &self.seeds[lo..lo + count] {
-                let j = (entry & 0xffffff) as usize;
-                let bucket = (j as isize - i as isize).div_euclid(16);
-                let mut best = None;
-                let mut cost = 65;
-                for b in [bucket, bucket - 1, bucket + 1] {
-                    if let Some(hits) = active.get(&b) {
-                        let first = hits.partition_point(|m| m.end + 64 < i);
-                        for (n, m) in hits.iter().enumerate().skip(first) {
-                            // Bound traceback memory even when a whole book is pasted.
-                            if i - m.begin >= 2048 {
-                                continue;
-                            }
-                            if let Some(gap) = m.gap(q, i, j)
-                                && gap < cost
-                            {
-                                best = Some((b, n));
-                                cost = gap;
-                            }
-                        }
-                    }
-                }
-                let mut hit = if let Some((b, n)) = best {
-                    active[&b].remove(n)
-                } else {
-                    Hit {
-                        begin: i,
-                        end: i,
-                        left: j,
-                        right: j,
-                        score: 0,
-                    }
-                };
-                hit.end = i + SEED;
-                hit.right = j + SEED;
-                active.entry(bucket).or_default().push(hit);
-            }
-        }
-        active
-            .into_values()
-            .flatten()
-            .filter(|m| m.end - m.begin >= 21)
-            .filter_map(|m| m.refine(q))
-            .collect()
-    }
-
-    fn evidence(&self, q: &[u8], matches: &[Hit]) -> IndexMap<usize, usize> {
-        let mut counts = IndexMap::new();
-        let mut seen = HashSet::new();
-        for m in matches {
-            let mut verse = self.starts.partition_point(|&start| start <= m.left) - 1;
-            for offset in equal_letters(&q[m.begin..m.end], &TEXT[m.left..m.right]) {
-                let pos = m.left + offset;
-                if !seen.insert(pos) {
-                    continue;
-                }
-                while verse + 1 < self.starts.len() && self.starts[verse + 1] <= pos {
-                    verse += 1;
-                }
-                *counts.entry(verse).or_default() += 1;
-            }
-        }
-        counts
-    }
-
-    fn ranges(&self, ids: impl Iterator<Item = usize>) -> Vec<String> {
-        let mut results = Vec::new();
-        let mut ids = ids.peekable();
-        while let Some(start) = ids.next() {
-            let [book, chapter, verse] = self.refs[start];
-            let mut end = start;
-            while let Some(&next) = ids.peek() {
-                let [_, c, v] = self.refs[end];
-                if next != end + 1
-                    || !(self.refs[next] == [book, c, v + 1] || self.refs[next] == [book, c + 1, 1])
-                {
-                    break;
-                }
-                end = next;
-                ids.next();
-            }
-            let mut label = format!("{} {chapter}:{verse}", NAMES[book as usize - 1]);
-            if end != start {
-                let [_, c, v] = self.refs[end];
-                if c == chapter {
-                    label += &format!("–{v}");
-                } else {
-                    label += &format!("–{c}:{v}");
-                }
-            }
-            results.push(label);
-        }
-        results
-    }
-
-    pub fn locate(&self, text: &str) -> Value {
-        let q = greek::letters(text, true);
-        let hits = self.candidates(&q);
-        let mut ranked: Vec<_> = hits
-            .iter()
-            .map(|m| {
-                let bonus = hits.iter().any(|p| m.continues(p) || p.continues(m));
-                (m.score + 15 * usize::from(bonus), *m)
-            })
-            .collect();
-        ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        let mut chosen: Vec<(usize, Hit)> = Vec::new();
-        let mut alternatives = Vec::new();
-        for (score, m) in ranked {
-            if let Some((rank, p)) = chosen.iter().find(|(_, p)| m.conflicts(p)) {
-                if score * 10 >= rank * 9 && m.left.abs_diff(p.left) > 48 {
-                    alternatives.push(m);
-                }
-            } else if !chosen.is_empty()
-                && m.score < 40
-                && chosen
-                    .iter()
-                    .all(|(_, p)| m.right + 100 < p.left || p.right + 100 < m.left)
-            {
-                alternatives.push(m);
-            } else {
-                chosen.push((score, m));
-            }
-        }
-        let mut ordered: Vec<_> = chosen.into_iter().map(|(_, m)| m).collect();
-        ordered.sort_by_key(|m| m.begin);
-        let counts = self.evidence(&q, &ordered);
-        let rivals = self.evidence(&q, &alternatives);
-        let covered = ordered.iter().map(|m| m.end - m.begin).sum::<usize>()
-            - ordered
-                .windows(2)
-                .map(|w| w[0].overlap(&w[1]))
-                .sum::<usize>();
-        let fragments = counts.iter().filter(|(_, n)| **n < 8).map(|(&i, _)| i);
-        let alternatives = rivals.keys().filter(|v| !counts.contains_key(*v)).copied();
-        let coverage = covered as f64 / q.len().max(1) as f64;
-        json!({
-            "references": self.ranges(counts.keys().copied()),
-            "verses": counts.keys().map(|&i| self.refs[i]).collect::<Vec<_>>(),
-            "fragments": self.ranges(fragments),
-            "alternatives": self.ranges(alternatives),
-            "coverage": (coverage * 1000.).round_ties_even() / 1000.
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn edition_boundaries() {
-        let locator = Locator::default();
-        assert_eq!(locator.refs.len(), 7953);
-        assert_eq!(locator.refs[0], [1, 1, 1]);
-        assert_eq!(locator.refs.last(), Some(&[27, 22, 21]));
-        let ids = [[5, 8, 36], [5, 8, 38], [5, 8, 39], [5, 8, 40], [5, 9, 1]];
-        let positions = ids.map(|v| locator.refs.iter().position(|r| *r == v).unwrap());
-        assert_eq!(
-            locator.ranges(positions.into_iter()),
-            ["Acts 8:36", "Acts 8:38–9:1"]
-        );
-    }
-
-    #[test]
-    fn preserves_omissions() {
-        let result=Locator::default().locate("Ἐν ἀρχῇ ἦν ὁ λόγος, καὶ ὁ λόγος ἦν πρὸς τὸν θεόν, καὶ θεὸς ἦν ὁ λόγος. Πάντα δι’ αὐτοῦ ἐγένετο, καὶ χωρὶς αὐτοῦ ἐγένετο οὐδὲ ἓν ὃ γέγονεν.");
-        assert_eq!(result["references"], json!(["John 1:1", "John 1:3"]));
-    }
+#[unsafe(no_mangle)]
+pub extern "C" fn output() -> *const u8 {
+    BUFFER.with_borrow(|buf| buf.as_ptr())
 }

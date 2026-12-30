@@ -22,7 +22,7 @@ test("stable structured response and no stale matches", () => {
 });
 
 test("long passages and reuse after memory growth", () => {
-  const csv = readFileSync(new URL("../src/greek_nt_finder/data/JOH.csv", import.meta.url), "utf8");
+  const csv = readFileSync(new URL("../data/JOH.csv", import.meta.url), "utf8");
   assert.equal(findReferences(csv.split("\n").slice(1, 35).join("\n")), "John 1:1–34");
   assert.equal(findReferences(" ".repeat(2000000) + matthew), "Matthew 1:1");
   assert.equal(findReferences(john), "John 1:1");

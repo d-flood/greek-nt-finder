@@ -4,7 +4,7 @@ mod greek;
 
 fn main() {
     println!("cargo:rerun-if-changed=src/greek.rs");
-    let data = PathBuf::from("../src/greek_nt_finder/data");
+    let data = PathBuf::from("data");
     println!("cargo:rerun-if-changed={}", data.display());
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let books = "MAT MAR LUK JOH ACT ROM 1CO 2CO GAL EPH PHP COL 1TH 2TH 1TI 2TI TIT PHM HEB JAM 1PE 2PE 1JO 2JO 3JO JUD REV";

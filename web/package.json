@@ -1,0 +1,15 @@
+{
+  "name": "greek-nt-finder",
+  "version": "0.1.0",
+  "description": "Find New Testament references in Greek text",
+  "keywords": ["greek", "bible", "new-testament", "wasm"],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./finder.d.mts",
+      "default": "./finder.mjs"
+    },
+    "./finder.wasm": "./finder.wasm"
+  },
+  "files": ["finder.mjs", "finder.d.mts", "finder.wasm"]
+}
